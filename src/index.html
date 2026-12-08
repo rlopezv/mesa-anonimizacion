@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: EUPL-1.2 -->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesa de anonimización</title>
+<meta name="claude:search" content="Herramienta para preparar textos antes de pegarlos en un chatbot público. Detecta en el navegador DNI, NIE, CIF, IBAN, tarjetas, correos, teléfonos, secretos, nombres y términos de un diccionario corporativo, los sustituye por marcadores y restaura después la respuesta del chatbot. Extrae el texto de PDF, Word y PowerPoint y permite tapar zonas de capturas. Parecida a un redactor de datos personales o un enmascarador de prompts.">
+<style>
+/* VOICE work: an internal privacy tool, calm and exact
+   IDEA a redaction desk: original on the left, the safe copy with its marked substitutions on the right
+   PICTURE the working desk itself, the safe text with highlighted markers
+   COLOUR deep green band, white ground, lime marks, coral for secrets
+   TYPE system sans (no external requests on a privacy tool)
+   LAYOUT laptop: two working columns, restore band below, table and dictionary last; phone: one column */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1613);--ink:light-dark(#14201c,#e6eee8);--mute:light-dark(#53625c,#9fb1a8);--line:light-dark(#d3dcd6,#2a3a33);--panel:light-dark(#f4f8f3,#14201b);--band:#00463c;--lime:light-dark(#e6f5c8,#2d4420);--coral:#ff6f59;--acc:light-dark(#00463c,#9fe0b0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Inter Tight",Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+.band{padding:clamp(22px,3.5vw,48px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2{line-height:1.05;letter-spacing:-.02em;margin:0;text-wrap:balance}
+h2{font-size:22px;margin-bottom:10px}
+button,select,textarea,input{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer}
+button:hover{border-color:var(--acc)}
+button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid color-mix(in srgb,var(--acc) 55%,transparent);outline-offset:2px}
+.pri{background:var(--band);color:#fff;border-color:var(--band);font-weight:600}
+.small{font-size:14px;color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--band);color:#fff}
+header .wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px 32px;align-items:end}
+header h1{font-size:clamp(32px,4.4vw,48px)}
+header p{margin:10px 0 0;max-width:62ch;color:#d9efe3}
+.conv{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:flex-end}
+.chip{background:#e6f5c8;color:#00463c;border-radius:999px;padding:8px 14px;font-weight:600;white-space:nowrap}
+header button{background:transparent;color:#fff;border-color:#5f9c8b}
+@media(max-width:700px){header .wrap{grid-template-columns:1fr}.conv{justify-content:flex-start}}
+</style>
+<header class="band">
+  <div class="wrap">
+    <div>
+      <h1>Mesa de anonimización</h1>
+      <p>Prepara el texto antes de pegarlo en Claude, ChatGPT o Gemini y restaura después la respuesta. Textos y archivos se procesan en este navegador y no salen de él; solo se descargan, al usarlas, las librerías para leer PDF y Word.</p>
+    </div>
+    <div class="conv">
+      <span class="chip" id="convCount">0 datos en la conversación</span>
+      <button id="newConv" type="button">Nueva conversación</button>
+    </div>
+  </div>
+</header>
+
+<style>
+.desk{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.pane{display:flex;flex-direction:column;gap:10px}
+.step{font-weight:700;font-size:17px;display:flex;justify-content:space-between;gap:12px;align-items:baseline;flex-wrap:wrap}
+textarea{width:100%;min-height:300px;resize:vertical;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:16px;line-height:1.55}
+.out{min-height:300px;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--panel);white-space:pre-wrap;overflow-wrap:anywhere;flex:1}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+select{min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 10px}
+.opts{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:15px}
+.opts label{display:flex;gap:6px;align-items:center;min-height:32px}
+.opts input{width:18px;height:18px;accent-color:var(--band)}
+mark{border-radius:4px;padding:0 3px;color:inherit;font-weight:600}
+.g-p{background:var(--lime)}
+.g-i{background:light-dark(#ffe3a6,#4b3a10)}
+.g-c{background:light-dark(#d2e8ff,#16324d)}
+.g-o{background:light-dark(#eadcff,#33254b)}
+.g-g{background:light-dark(#e9ede9,#2a3330);font-weight:500}
+.g-s{background:var(--coral);color:#2b0700}
+.alert{border-left:4px solid var(--coral);background:color-mix(in srgb,var(--coral) 14%,var(--bg));padding:10px 14px;border-radius:0 8px 8px 0;display:none}
+.ok{color:var(--acc);font-weight:600}
+.warn{color:light-dark(#b3361f,#ff9a87);font-weight:600}
+.dets{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.det{display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:14px;max-width:100%}
+.det input{width:18px;height:18px;accent-color:var(--band);flex:none}
+.det.off{opacity:.55;text-decoration:line-through}
+.det .v{overflow-wrap:anywhere}
+@media(max-width:760px){.desk{grid-template-columns:1fr}textarea,.out{min-height:200px}}
+</style>
+<main class="band">
+  <div class="wrap">
+    <div class="desk">
+      <section class="pane">
+        <div class="step"><span>1 · Texto original</span><span class="small">Ejemplo inventado: sustitúyelo por el tuyo</span></div>
+        <textarea id="src" spellcheck="false" aria-label="Texto original"></textarea>
+        <div class="row">
+          <select id="selType" aria-label="Tipo para la selección">
+            <option>PERSONA</option><option>CLIENTE</option><option>EMPRESA</option><option>PROYECTO</option><option>SEDE</option><option>HOST</option><option>OTRO</option>
+          </select>
+          <button id="hideSel" type="button">Ocultar texto seleccionado</button>
+          <button id="clearSrc" type="button">Vaciar</button>
+        </div>
+        <div class="opts">
+          <label><input type="checkbox" id="o-nom" checked>Nombres (heurística)</label>
+          <label><input type="checkbox" id="o-fec" checked>Fechas → mes y año</label>
+          <label><input type="checkbox" id="o-dir" checked>Direcciones</label>
+          <label><input type="checkbox" id="o-ip" checked>IP</label>
+          <label><input type="checkbox" id="o-imp">Importes</label>
+          <label><input type="checkbox" id="o-ins" checked>Añadir instrucción al chatbot</label>
+        </div>
+      </section>
+      <section class="pane">
+        <div class="step"><span>2 · Texto para el chatbot</span><span id="verif" class="small"></span></div>
+        <div class="alert" id="secretAlert">Había un secreto (clave, token o contraseña). Se ha retirado y no se puede restaurar. No lo pegues en ningún chatbot y valora rotarlo.</div>
+        <div class="out" id="out" aria-live="polite"></div>
+        <div class="row"><button class="pri" id="copySafe" type="button">Copiar y añadir a la conversación</button><span class="small" id="copyMsg"></span></div>
+      </section>
+    </div>
+    <h2 style="margin-top:26px">Detecciones</h2>
+    <p class="small" style="margin:0">Desmarca lo que no sea un dato sensible. Los nombres se detectan por heurística: revisa siempre la lista y los cuasi-identificadores (cargo, sede, fechas) que la herramienta no ve.</p>
+    <div class="dets" id="dets"></div>
+  </div>
+</main>
+
+<style>
+.files{border-top:1px solid var(--line)}
+.fgrid{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:28px;margin-top:12px}
+.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;min-height:150px;border:2px dashed var(--line);border-radius:12px;padding:18px;cursor:pointer;background:var(--panel)}
+.drop.over{border-color:var(--acc);background:color-mix(in srgb,var(--lime) 60%,var(--bg))}
+.drop strong{font-size:17px}
+.drop input{position:absolute;width:1px;height:1px;opacity:0}
+.flog{list-style:none;margin:12px 0 0;padding:0;font-size:14px}
+.flog li{padding:6px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.flog b{font-weight:600}
+.red{display:flex;flex-direction:column;gap:10px}
+.cvbox{position:relative;border:1px solid var(--line);border-radius:10px;background:var(--panel);min-height:220px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#cv{display:block;max-width:100%;height:auto;touch-action:none;cursor:crosshair}
+.cvempty{padding:24px;text-align:center}
+#cvOut{max-width:100%;border:1px solid var(--line);border-radius:8px;margin-top:8px}
+.pager{font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:760px){.fgrid{grid-template-columns:1fr}}
+</style>
+<section class="band files">
+  <div class="wrap">
+    <h2>Archivos: PDF, Word, PowerPoint y capturas</h2>
+    <p class="small" style="margin:0;max-width:75ch">No subas el archivo original al chatbot. Extrae aquí su texto, anonimízalo arriba y pega solo el resultado. Las capturas y los PDF escaneados no tienen texto: tapa las zonas sensibles en el editor de la derecha.</p>
+    <div class="fgrid">
+      <div>
+        <label class="drop" id="drop">
+          <strong>Suelta archivos aquí o pulsa para elegir</strong>
+          <span class="small">PDF, DOCX, PPTX, TXT, MD, CSV, JSON, PNG, JPG, WEBP</span>
+          <input type="file" id="file" multiple accept=".pdf,.docx,.pptx,.txt,.md,.csv,.json,.log,image/*">
+        </label>
+        <ul class="flog" id="flog"></ul>
+        <p class="small">El texto extraído se añade al cuadro «Texto original». De Word se toma el texto vigente, con encabezados, pies y notas, pero sin cambios eliminados ni comentarios. De PowerPoint se toman las diapositivas y las notas del orador. Para Excel, exporta antes la hoja a CSV.</p>
+      </div>
+      <div class="red">
+        <div class="step"><span>Tapar zonas de una imagen</span><span class="pager" id="pg"></span></div>
+        <div class="cvbox" id="cvbox"><canvas id="cv" hidden></canvas><div class="cvempty small" id="cvEmpty">Aquí aparecen las capturas y las páginas de PDF escaneados. Arrastra sobre la imagen para dibujar rectángulos opacos.</div></div>
+        <div class="row">
+          <button id="prevImg" type="button" aria-label="Imagen anterior">◀</button>
+          <button id="nextImg" type="button" aria-label="Imagen siguiente">▶</button>
+          <button id="undoRect" type="button">Deshacer</button>
+          <button id="clearRect" type="button">Quitar zonas</button>
+          <button class="pri" id="copyImg" type="button">Copiar imagen tapada</button>
+          <span class="small" id="imgMsg"></span>
+        </div>
+        <details id="outBox"><summary class="small">Si no se copia: clic derecho sobre la imagen resultante → copiar o guardar</summary><img id="cvOut" alt="Imagen con las zonas tapadas"></details>
+        <p class="small" style="margin:0">La imagen se vuelve a generar desde cero, así que las zonas tapadas no se pueden recuperar y se pierden los metadatos (ubicación, dispositivo). Esta herramienta no lee el texto de las imágenes: revisa tú qué hay que tapar.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+.restore{background:var(--panel);border-block:1px solid var(--line)}
+.restore .out{background:var(--bg)}
+</style>
+<section class="band restore">
+  <div class="wrap">
+    <div class="desk">
+      <div class="pane">
+        <div class="step"><span>3 · Respuesta del chatbot</span><span class="small">Pégala tal cual, con los marcadores</span></div>
+        <textarea id="resp" spellcheck="false" aria-label="Respuesta del chatbot"></textarea>
+      </div>
+      <div class="pane">
+        <div class="step"><span>4 · Respuesta restaurada</span><span id="restMsg" class="small"></span></div>
+        <div class="out" id="rest"></div>
+        <div class="row"><button class="pri" id="copyRest" type="button">Copiar respuesta restaurada</button><span class="small" id="copyMsg2"></span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+.ref{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:32px}
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute);background:var(--panel)}
+td.m{white-space:nowrap;font-weight:600}
+td.v{overflow-wrap:anywhere}
+tr:last-child td{border-bottom:0}
+#dict{min-height:190px;font-size:15px}
+ul.lim{margin:8px 0 0;padding-left:20px}
+ul.lim li{margin:4px 0}
+@media(max-width:760px){.ref{grid-template-columns:1fr}}
+</style>
+<section class="band">
+  <div class="wrap ref">
+    <div>
+      <h2>Tabla de la conversación</h2>
+      <p class="small" style="margin:0 0 10px">Solo existe en la memoria de esta pestaña. Si la recargas o pulsas «Nueva conversación», se pierde: restaura antes de cerrar. Usa una conversación nueva por cada chat, para que el chatbot no pueda enlazarlas.</p>
+      <div class="tbl"><table><thead><tr><th>Marcador</th><th>Valor real</th></tr></thead><tbody id="map"></tbody></table></div>
+    </div>
+    <div>
+      <h2>Diccionario corporativo</h2>
+      <p class="small" style="margin:0 0 10px">Una línea por término: <code>TIPO: término</code>. Clientes, proyectos, sedes, empleados o dominios internos que los detectores no reconocen.</p>
+      <textarea id="dict" spellcheck="false" aria-label="Diccionario corporativo"></textarea>
+      <div class="opts" style="margin-top:6px"><label><input type="checkbox" id="remember">Recordar el diccionario en este navegador</label></div>
+      <h2 style="margin-top:22px">Límites</h2>
+      <ul class="lim small">
+        <li>No sube archivos: de PDF, Word y PowerPoint extrae el texto; las capturas solo se tapan a mano, sin lectura de su texto.</li>
+        <li>Los cuasi-identificadores (cargo + sede, edad, fechas exactas de un hecho) pueden identificar a alguien aunque no haya nombres.</li>
+        <li>Es seudonimización: los datos siguen siendo personales para quien tiene la tabla.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MESES=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+const GROUP={PERSONA:'p',CLIENTE:'p',EMPRESA:'p',PROYECTO:'p',SEDE:'p',DOC_ID:'i',EMPRESA_ID:'i',CUENTA:'i',TARJETA:'i',REFERENCIA:'i',IMPORTE:'i',EMAIL:'c',TELEFONO:'c',DIRECCION:'c',CP:'c',IP:'o',HOST:'o',OTRO:'o',SECRETO:'s',FECHA:'g'};
+const PRIO=['SECRETO','DICT','CUENTA','TARJETA','DOC_ID','EMPRESA_ID','EMAIL','REFERENCIA','TELEFONO','IP','DIRECCION','CP','IMPORTE','FECHA','PERSONA'];
+const STOP=new Set('estimado estimada estimados hola buenos buenas querido querida saludos atentamente gracias redacta escribe resume responde traduce el la los las un una unos unas su sus mi mis tu tus en de del por para con sin si no y o al lunes martes miércoles jueves viernes sábado domingo dni nie iban informe expediente contrato factura acta carta nota asunto cliente clienta paciente empleado empleada don doña señor señora sr sra director directora gerente equipo departamento oficina atención'.split(' ').concat(MESES));
+const INSTR='Nota: los marcadores entre corchetes, como [PERSONA_1], sustituyen datos reales. Úsalos tal cual en tu respuesta, sin cambiarlos ni inventar los datos.\n\n';
+const L='A-Za-zÁÉÍÓÚÜÑáéíóúüñ';
+const CAP='[A-ZÁÉÍÓÚÑ][a-záéíóúüñ]+';
+
+const dniOk=(n,l)=>'TRWAGMYFPDXBNJZSQVHLCKE'[+n%23]===l.toUpperCase();
+const ibanOk=s=>{s=s.replace(/\s/g,'').toUpperCase();if(s.length<15||s.length>34)return false;const r=(s.slice(4)+s.slice(0,4)).replace(/[A-Z]/g,c=>c.charCodeAt(0)-55);let m=0;for(const d of r)m=(m*10+ +d)%97;return m===1};
+const luhn=s=>{const d=s.replace(/\D/g,'');if(d.length<13||d.length>19)return false;let t=0;for(let i=0;i<d.length;i++){let x=+d[d.length-1-i];if(i%2){x*=2;if(x>9)x-=9}t+=x}return t%10===0};
+const cifOk=(l,d,c)=>{let a=0,b=0;for(let i=0;i<7;i++){const x=+d[i];if(i%2)a+=x;else{const y=x*2;b+=Math.floor(y/10)+y%10}}const k=(10-(a+b)%10)%10;return c==String(k)||c.toUpperCase()==='JABCDEFGHI'[k]};
+const norm=(t,v)=>['CUENTA','TARJETA','TELEFONO','DOC_ID','EMPRESA_ID','CP'].includes(t)?v.replace(/[^0-9a-z]/gi,'').toLowerCase():v.toLowerCase().replace(/\s+/g,' ').trim();
+const keyOf=(t,v)=>t+'|'+norm(t,v);
+const reEsc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+
+function dictTerms(){
+  const out=[];
+  for(const line of ($('dict').value+'\n'+manual.map(m=>m.t+': '+m.v).join('\n')).split('\n')){
+    const i=line.indexOf(':');let t='OTRO',v=line.trim();
+    if(i>0){t=line.slice(0,i).trim().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Z_]/g,'')||'OTRO';v=line.slice(i+1).trim()}
+    if(v.length>=2)out.push({t,v});
+  }
+  return out.sort((a,b)=>b.v.length-a.v.length);
+}
+
+function detect(text,o){
+  const c=[];
+  const add=(s,e,t,act,extra)=>{if(e>s)c.push(Object.assign({s,e,t,val:text.slice(s,e),act,pr:PRIO.indexOf(t)},extra||{}))};
+  const each=(re,fn)=>{re.lastIndex=0;let m;while((m=re.exec(text))){fn(m);if(m[0]==='')re.lastIndex++}};
+  each(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b|\b(?:sk|rk|pk)-[A-Za-z0-9_-]{20,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}|\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/g,m=>add(m.index,m.index+m[0].length,'SECRETO','cut'));
+  each(/\b(?:password|passwd|pwd|contraseña|clave|secret|token|api[_-]?key)\s*[:=]\s*["']?([^\s"',;]{6,})/gi,m=>{const s=m.index+m[0].lastIndexOf(m[1]);add(s,s+m[1].length,'SECRETO','cut')});
+  for(const d of dictTerms()){
+    each(new RegExp('(?<!['+L+'0-9])'+reEsc(d.v)+'(?!['+L+'0-9])','giu'),m=>add(m.index,m.index+m[0].length,d.t,'map',{pr:1,src:'diccionario'}));
+  }
+  each(/\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b/g,m=>{if(ibanOk(m[0]))add(m.index,m.index+m[0].length,'CUENTA','map')});
+  each(/(?<![\d])(?:\d[ -]?){12,18}\d(?![\d])/g,m=>{if(luhn(m[0]))add(m.index,m.index+m[0].length,'TARJETA','map')});
+  each(/\b(\d{8})[- ]?([A-Za-z])\b/g,m=>{if(dniOk(m[1],m[2]))add(m.index,m.index+m[0].length,'DOC_ID','map')});
+  each(/\b([XYZxyz])[- ]?(\d{7})[- ]?([A-Za-z])\b/g,m=>{if(dniOk('XYZ'.indexOf(m[1].toUpperCase())+m[2],m[3]))add(m.index,m.index+m[0].length,'DOC_ID','map')});
+  each(/\b([ABCDEFGHJNPQRSUVW])[- ]?(\d{7})[- ]?([0-9A-J])\b/g,m=>{if(cifOk(m[1],m[2],m[3]))add(m.index,m.index+m[0].length,'EMPRESA_ID','map')});
+  each(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,m=>add(m.index,m.index+m[0].length,'EMAIL','map'));
+  each(/\b(?:p[oó]liza|expediente|contrato|pedido|n[ºo°]\.?\s*de\s*cliente|referencia|ref\.)\s*(?:n[ºo°]\.?\s*)?[:#]?\s*([A-Z]{1,4}[-\/]?\d{3,}[A-Z0-9-]*|\d{5,}[A-Z0-9-]*)/gi,m=>{const s=m.index+m[0].lastIndexOf(m[1]);add(s,s+m[1].length,'REFERENCIA','map')});
+  each(/(?<![\w+])(?:\+\d{1,3}[\s.-]?)?\(?\d{2,4}\)?(?:[\s.-]?\d{2,4}){2,4}(?![\w])/g,m=>{const d=m[0].replace(/\D/g,'');const intl=m[0].startsWith('+');if((intl&&d.length>=9&&d.length<=15)||(!intl&&d.length===9&&/^[6789]/.test(d)))add(m.index,m.index+m[0].length,'TELEFONO','map')});
+  if(o.ip)each(/\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g,m=>add(m.index,m.index+m[0].length,'IP','map'));
+  if(o.dir){
+    each(new RegExp('\\b(?:C\\/|Calle|Avda\\.|Avenida|Plaza|Pza\\.|Paseo|Camino|Ronda|Ctra\\.|Carretera)\\s+[^\\n,;]{2,40}?,?\\s*(?:n[ºo]\\.?\\s*)?\\d{1,4}[A-Za-z]?(?:,?\\s*\\d{1,2}º?\\s?[A-Za-z]?)?','g'),m=>add(m.index,m.index+m[0].length,'DIRECCION','map'));
+    each(new RegExp('\\b(?:0[1-9]|[1-4]\\d|5[0-2])\\d{3}(?=\\s+'+CAP+')','gu'),m=>add(m.index,m.index+m[0].length,'CP','map'));
+  }
+  if(o.imp)each(/\b\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?\s?(?:€|EUR\b|euros\b)/g,m=>add(m.index,m.index+m[0].length,'IMPORTE','map'));
+  if(o.fec){
+    each(/\b(?:(del|el)\s+)?(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})\b/gi,m=>{const mm=+m[3];const pre=m[1]?(m[1].toLowerCase()==='del'?'de ':'en '):'';if(mm>=1&&mm<=12&&+m[2]>=1&&+m[2]<=31)add(m.index,m.index+m[0].length,'FECHA','gen',{rep:pre+MESES[mm-1]+' de '+m[4]})});
+    each(new RegExp('\\b(?:el\\s+)?(\\d{1,2})\\s+de\\s+('+MESES.join('|')+')(?:\\s+de\\s+(\\d{4}))?','gi'),m=>add(m.index+m[0].indexOf(m[1]),m.index+m[0].length,'FECHA','gen',{rep:m[2].toLowerCase()+(m[3]?' de '+m[3]:'')}));
+  }
+  if(o.nom){
+    each(new RegExp(CAP+'(?:\\s+(?:de\\s+(?:la\\s+|los\\s+)?|del\\s+|y\\s+)?'+CAP+'){1,3}','gu'),m=>{
+      const w=m[0].split(/\s+/);let off=0;
+      while(w.length&&STOP.has(w[0].toLowerCase())){off+=w[0].length+1;w.shift()}
+      while(w.length&&/^(de|del|la|los|y)$/i.test(w[0])){off+=w[0].length+1;w.shift()}
+      const caps=w.filter(x=>/^[A-ZÁÉÍÓÚÑ]/.test(x));
+      if(caps.length>=2)add(m.index+off,m.index+m[0].length,'PERSONA','map',{src:'heurística'});
+    });
+  }
+  c.sort((a,b)=>a.pr-b.pr||(b.e-b.s)-(a.e-a.s)||a.s-b.s);
+  const taken=[];
+  for(const x of c){if(!taken.some(y=>x.s<y.e&&y.s<x.e))taken.push(x)}
+  const persons=taken.filter(x=>x.t==='PERSONA');
+  for(const p of persons){
+    for(const w of p.val.split(/\s+/)){
+      if(w.length<3||/^(de|del|la|los)$/i.test(w))continue;
+      each(new RegExp('(?<!['+L+'])'+reEsc(w)+'(?!['+L+'])','gu'),m=>{const x={s:m.index,e:m.index+w.length,t:'PERSONA',val:w,act:'map',alias:p.val,src:'parte de un nombre'};if(!taken.some(y=>x.s<y.e&&y.s<x.e))taken.push(x)});
+    }
+  }
+  return taken.sort((a,b)=>a.s-b.s);
+}
+
+let state={map:new Map(),rev:new Map(),cnt:{}};
+const ignored=new Set();
+const manual=[];
+const clone=s=>({map:new Map(s.map),rev:new Map(s.rev),cnt:Object.assign({},s.cnt)});
+function marker(st,t,v){
+  const k=keyOf(t,v);
+  if(!st.map.has(k)){const n=(st.cnt[t]||0)+1;st.cnt[t]=n;st.map.set(k,'['+t+'_'+n+']');st.rev.set(t+'_'+n,v)}
+  return st.map.get(k);
+}
+const opts=()=>({nom:$('o-nom').checked,fec:$('o-fec').checked,dir:$('o-dir').checked,ip:$('o-ip').checked,imp:$('o-imp').checked});
+
+function transform(text,st){
+  const spans=detect(text,opts());
+  let plain='',html='',i=0;const items=new Map();let secret=false;
+  for(const x of spans){
+    const k=keyOf(x.t,x.alias||x.val);
+    const off=ignored.has(k);
+    if(!items.has(k))items.set(k,{k,t:x.t,val:x.alias||x.val,src:x.src||'patrón',act:x.act,off});
+    if(off)continue;
+    let rep;
+    if(x.act==='cut'){rep='[SECRETO RETIRADO]';secret=true}
+    else if(x.act==='gen')rep=x.rep;
+    else rep=marker(st,x.t,x.alias||x.val);
+    items.get(k).rep=rep;
+    plain+=text.slice(i,x.s)+rep;
+    html+=esc(text.slice(i,x.s))+'<mark class="g-'+(GROUP[x.t]||'o')+'">'+esc(rep)+'</mark>';
+    i=x.e;
+  }
+  plain+=text.slice(i);html+=esc(text.slice(i));
+  return {plain,html,items:[...items.values()],secret};
+}
+
+function render(){
+  const st=clone(state);
+  const r=transform($('src').value,st);
+  const pre=$('o-ins').checked&&r.items.some(x=>!x.off&&x.act==='map');
+  cur={plain:(pre?INSTR:'')+r.plain,st};
+  $('out').innerHTML=(pre?'<span class="small">'+esc(INSTR)+'</span>':'')+(r.html||'<span class="small">Escribe o pega un texto a la izquierda.</span>');
+  $('secretAlert').style.display=r.secret?'block':'none';
+  const resid=detect(r.plain,opts()).filter(x=>x.act!=='cut'||!r.plain.slice(x.s,x.e).includes('RETIRADO')).filter(x=>!ignored.has(keyOf(x.t,x.alias||x.val)));
+  $('verif').innerHTML=resid.length?'<span class="warn">'+resid.length+' posible'+(resid.length>1?'s restos':' resto')+' tras sustituir</span>':(r.items.length?'<span class="ok">Segunda pasada: sin restos detectados</span>':'');
+  $('dets').innerHTML=r.items.length?r.items.map((x,n)=>'<label class="det'+(x.off?' off':'')+'"><input type="checkbox" data-k="'+esc(x.k)+'"'+(x.off?'':' checked')+'><mark class="g-'+(GROUP[x.t]||'o')+'">'+esc(x.off?x.t:(x.rep||x.t))+'</mark><span class="v">'+esc(x.val)+'</span><span class="small">'+esc(x.act==='cut'?'retirado, no reversible':x.act==='gen'?'generalizada':x.src)+'</span></label>').join(''):'<span class="small">Sin detecciones.</span>';
+}
+let cur={plain:'',st:null};
+
+function renderMap(){
+  const rows=[...state.rev.entries()];
+  $('map').innerHTML=rows.length?rows.map(([m,v])=>'<tr><td class="m"><mark class="g-'+(GROUP[m.replace(/_\d+$/,'')]||'o')+'">['+esc(m)+']</mark></td><td class="v">'+esc(v)+'</td></tr>').join(''):'<tr><td colspan="2" class="small">Vacía. Se llena al copiar un texto seguro.</td></tr>';
+  $('convCount').textContent=rows.length+(rows.length===1?' dato':' datos')+' en la conversación';
+}
+
+function restore(){
+  const t=$('resp').value;let ok=0;const unk=new Set();
+  const re=/\[\s*([A-Za-zÁÉÍÓÚÑáéíóúñ]+(?:_[A-Za-zÁÉÍÓÚÑáéíóúñ]+)*)[_ ](\d+)\s*\]|(?<![\w\[])([A-ZÁÉÍÓÚÑ]{2,}(?:_[A-ZÁÉÍÓÚÑ]+)*)_(\d+)(?!\w)/gu;
+  let html='',plain='',i=0,m;
+  while((m=re.exec(t))){
+    const k=(m[1]||m[3]).toUpperCase()+'_'+(m[2]||m[4]);
+    if(!state.rev.has(k)){unk.add(m[0]);continue}
+    const v=state.rev.get(k);ok++;
+    plain+=t.slice(i,m.index)+v;html+=esc(t.slice(i,m.index))+'<mark class="g-'+(GROUP[k.replace(/_\d+$/,'')]||'o')+'">'+esc(v)+'</mark>';
+    i=m.index+m[0].length;
+  }
+  plain+=t.slice(i);html+=esc(t.slice(i));
+  restPlain=plain;
+  $('rest').innerHTML=html||'<span class="small">Pega a la izquierda la respuesta del chatbot.</span>';
+  $('restMsg').innerHTML=(t?ok+' marcador'+(ok===1?'':'es')+' restaurado'+(ok===1?'':'s'):'')+(unk.size?' · <span class="warn">'+unk.size+' sin correspondencia: '+esc([...unk].slice(0,3).join(', '))+'</span>':'');
+}
+let restPlain='';
+
+async function copy(text,msg){
+  try{await navigator.clipboard.writeText(text);msg.textContent='Copiado'}
+  catch(e){const a=document.createElement('textarea');a.value=text;document.body.appendChild(a);a.select();let ok=false;try{ok=document.execCommand('copy')}catch(_){}a.remove();msg.textContent=ok?'Copiado':'No se pudo copiar: selecciona el texto a mano'}
+  setTimeout(()=>{msg.textContent=''},2500);
+}
+const commit=()=>{if(cur.st)state=cur.st;renderMap();render();restore()};
+
+function saveDict(){try{if($('remember').checked){localStorage.setItem('mesa-dict',$('dict').value);localStorage.setItem('mesa-dict-on','1')}else{localStorage.removeItem('mesa-dict');localStorage.removeItem('mesa-dict-on')}}catch(e){}}
+
+$('src').addEventListener('input',render);
+$('dict').addEventListener('input',()=>{saveDict();render()});
+$('remember').addEventListener('change',saveDict);
+for(const id of ['o-nom','o-fec','o-dir','o-ip','o-imp','o-ins'])$(id).addEventListener('change',render);
+$('dets').addEventListener('change',e=>{const k=e.target.dataset.k;if(!k)return;if(e.target.checked)ignored.delete(k);else ignored.add(k);render()});
+$('copySafe').addEventListener('click',()=>{commit();copy(cur.plain,$('copyMsg'))});
+$('copyRest').addEventListener('click',()=>copy(restPlain,$('copyMsg2')));
+$('resp').addEventListener('input',restore);
+$('hideSel').addEventListener('click',()=>{const a=$('src');const v=a.value.slice(a.selectionStart,a.selectionEnd).trim();if(v.length<2){$('copyMsg').textContent='Selecciona antes un texto a la izquierda';return}manual.push({t:$('selType').value,v});ignored.delete(keyOf($('selType').value,v));render()});
+let armed=false;
+$('newConv').addEventListener('click',e=>{
+  if(!armed){armed=true;e.target.textContent='¿Borrar la tabla? Pulsa otra vez';setTimeout(()=>{armed=false;e.target.textContent='Nueva conversación'},4000);return}
+  armed=false;e.target.textContent='Nueva conversación';state={map:new Map(),rev:new Map(),cnt:{}};ignored.clear();manual.length=0;$('resp').value='';renderMap();render();restore();
+});
+
+$('clearSrc').addEventListener('click',()=>{$('src').value='';render()});
+
+/* ---------- Archivos ---------- */
+const LIB={pdf:'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',pdfw:'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',zip:'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'};
+const loading={};
+const loadJs=u=>loading[u]||(loading[u]=new Promise((ok,ko)=>{const s=document.createElement('script');s.src=u;s.onload=ok;s.onerror=()=>{delete loading[u];ko(new Error('no se pudo cargar la librería'))};document.head.appendChild(s)}));
+const W_NS='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const A_NS='http://schemas.openxmlformats.org/drawingml/2006/main';
+function xmlText(xml,ns){
+  const doc=new DOMParser().parseFromString(xml,'application/xml');
+  const out=[];
+  for(const p of doc.getElementsByTagNameNS(ns,'p')){
+    let t='';
+    for(const el of p.getElementsByTagName('*')){
+      if(el.namespaceURI!==ns)continue;
+      let a=el.parentNode;while(a&&!(a.localName==='p'&&a.namespaceURI===ns))a=a.parentNode;
+      if(a!==p)continue;
+      if(el.localName==='t')t+=el.textContent;else if(el.localName==='tab')t+='\t';else if(el.localName==='br'||el.localName==='cr')t+='\n';
+    }
+    out.push(t);
+  }
+  return out.join('\n').replace(/\n{3,}/g,'\n\n').trim();
+}
+async function zipText(buf,kind){
+  await loadJs(LIB.zip);
+  const z=await JSZip.loadAsync(buf);
+  const num=n=>+(n.match(/(\d+)\.xml$/)||[0,0])[1];
+  let names,ns;
+  if(kind==='docx'){ns=W_NS;const rank=n=>n==='word/document.xml'?0:/header/.test(n)?1:/footer/.test(n)?2:3;names=Object.keys(z.files).filter(n=>/^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/.test(n)).sort((a,b)=>rank(a)-rank(b)||num(a)-num(b))}
+  else{ns=A_NS;names=Object.keys(z.files).filter(n=>/^ppt\/(slides\/slide|notesSlides\/notesSlide)\d+\.xml$/.test(n)).sort((a,b)=>(/notes/.test(a)-/notes/.test(b))||num(a)-num(b))}
+  const parts=[];
+  for(const n of names){const t=xmlText(await z.file(n).async('string'),ns);if(t)parts.push(kind==='pptx'?(/notes/.test(n)?'[Notas diapositiva '+num(n)+']\n':'[Diapositiva '+num(n)+']\n')+t:t)}
+  return parts.join('\n\n');
+}
+async function pdfRead(buf,name){
+  await loadJs(LIB.pdf);await loadJs(LIB.pdfw);
+  pdfjsLib.GlobalWorkerOptions.workerSrc=LIB.pdfw;
+  const pdf=await pdfjsLib.getDocument({data:buf,isEvalSupported:false}).promise;
+  const pages=[];
+  for(let i=1;i<=pdf.numPages;i++){const tc=await (await pdf.getPage(i)).getTextContent();pages.push(tc.items.map(it=>it.str+(it.hasEOL?'\n':'')).join(''))}
+  const text=pages.join('\n\n').trim();
+  if(text.replace(/\s/g,'').length>=15*pdf.numPages)return {text,n:pdf.numPages};
+  const lim=Math.min(pdf.numPages,20);
+  for(let i=1;i<=lim;i++){
+    const page=await pdf.getPage(i);const v0=page.getViewport({scale:1});const v=page.getViewport({scale:Math.min(2,1600/v0.width)});
+    const c=document.createElement('canvas');c.width=Math.round(v.width);c.height=Math.round(v.height);
+    await page.render({canvasContext:c.getContext('2d'),viewport:v}).promise;
+    addImage(c,name+' · página '+i);
+  }
+  return {text:'',n:pdf.numPages,scanned:lim};
+}
+function logFile(name,msg,bad){const li=document.createElement('li');const b=document.createElement('b');b.textContent=name;li.appendChild(b);li.appendChild(document.createTextNode(' · '+msg));if(bad)li.className='warn';$('flog').prepend(li)}
+function appendText(name,t){const a=$('src');a.value=(a.value.trim()?a.value.replace(/\s+$/,'')+'\n\n':'')+'--- '+name+' ---\n'+t;render()}
+async function handle(f){
+  const ext=(f.name.split('.').pop()||'').toLowerCase();
+  try{
+    if(f.type.startsWith('image/')){const bmp=await createImageBitmap(f);addImage(bmp,f.name);logFile(f.name,'imagen lista para tapar zonas');return}
+    if(ext==='pdf'){logFile(f.name,'leyendo…');const r=await pdfRead(await f.arrayBuffer(),f.name);$('flog').firstChild.remove();if(r.text){appendText(f.name,r.text);logFile(f.name,r.n+(r.n===1?' página':' páginas')+', texto añadido')}else logFile(f.name,'sin texto (escaneado): '+r.scanned+' página(s) enviadas al editor de imágenes',true);return}
+    if(ext==='docx'||ext==='pptx'){const t=await zipText(await f.arrayBuffer(),ext);appendText(f.name,t);logFile(f.name,t.length.toLocaleString('es-ES')+' caracteres añadidos');return}
+    if(['txt','md','csv','json','log'].includes(ext)){appendText(f.name,await f.text());logFile(f.name,'texto añadido');return}
+    if(ext==='doc'||ext==='ppt')return logFile(f.name,'formato antiguo: guárdalo como .'+ext+'x y vuelve a soltarlo',true);
+    if(ext==='xlsx'||ext==='xls')return logFile(f.name,'exporta la hoja a CSV y suelta el CSV',true);
+    logFile(f.name,'formato no admitido',true);
+  }catch(e){logFile(f.name,'no se pudo leer ('+e.message+')',true)}
+}
+const drop=$('drop');
+$('file').addEventListener('change',async e=>{for(const f of e.target.files)await handle(f);e.target.value=''});
+drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('over')});
+drop.addEventListener('dragleave',()=>drop.classList.remove('over'));
+drop.addEventListener('drop',async e=>{e.preventDefault();drop.classList.remove('over');for(const f of e.dataTransfer.files)await handle(f)});
+
+/* ---------- Editor de imágenes ---------- */
+const imgs=[];let ix=-1;let drag=null;
+const cv=$('cv'),ctx=cv.getContext('2d');
+function addImage(src,name){
+  const sc=Math.min(1,2400/src.width);const c=document.createElement('canvas');c.width=Math.round(src.width*sc);c.height=Math.round(src.height*sc);
+  c.getContext('2d').drawImage(src,0,0,c.width,c.height);
+  imgs.push({c,name,rects:[]});ix=imgs.length-1;draw();
+}
+function draw(tmp){
+  const im=imgs[ix];
+  cv.hidden=!im;$('cvEmpty').hidden=!!im;
+  $('pg').textContent=im?(ix+1)+' / '+imgs.length+' · '+im.name:'';
+  if(!im)return;
+  if(cv.width!==im.c.width||cv.height!==im.c.height){cv.width=im.c.width;cv.height=im.c.height}
+  ctx.drawImage(im.c,0,0);ctx.fillStyle='#000';
+  for(const r of im.rects)ctx.fillRect(r.x,r.y,r.w,r.h);
+  if(tmp){ctx.fillStyle='rgba(255,111,89,.55)';ctx.fillRect(tmp.x,tmp.y,tmp.w,tmp.h)}
+}
+const pt=e=>{const b=cv.getBoundingClientRect();return {x:(e.clientX-b.left)*cv.width/b.width,y:(e.clientY-b.top)*cv.height/b.height}};
+const box=(a,b)=>({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)});
+cv.addEventListener('pointerdown',e=>{if(ix<0)return;cv.setPointerCapture(e.pointerId);drag=pt(e)});
+cv.addEventListener('pointermove',e=>{if(drag)draw(box(drag,pt(e)))});
+cv.addEventListener('pointerup',e=>{if(!drag)return;const r=box(drag,pt(e));drag=null;if(r.w>4&&r.h>4)imgs[ix].rects.push(r);draw();$('outBox').open=false});
+$('prevImg').addEventListener('click',()=>{if(imgs.length){ix=(ix-1+imgs.length)%imgs.length;draw()}});
+$('nextImg').addEventListener('click',()=>{if(imgs.length){ix=(ix+1)%imgs.length;draw()}});
+$('undoRect').addEventListener('click',()=>{if(ix>=0){imgs[ix].rects.pop();draw()}});
+$('clearRect').addEventListener('click',()=>{if(ix>=0){imgs[ix].rects=[];draw()}});
+$('copyImg').addEventListener('click',()=>{
+  if(ix<0){$('imgMsg').textContent='Primero añade una imagen';return}
+  draw();const url=cv.toDataURL('image/png');$('cvOut').src=url;
+  cv.toBlob(async b=>{
+    try{await navigator.clipboard.write([new ClipboardItem({'image/png':b})]);$('imgMsg').textContent='Imagen copiada'}
+    catch(err){$('imgMsg').textContent='El navegador no deja copiarla: usa la imagen de abajo';$('outBox').open=true}
+    setTimeout(()=>{$('imgMsg').textContent=''},3000);
+  },'image/png');
+});
+
+let saved=null;try{if(localStorage.getItem('mesa-dict-on')){saved=localStorage.getItem('mesa-dict');$('remember').checked=true}}catch(e){}
+$('dict').value=saved!=null?saved:'CLIENTE: Viajes Tramontana\nSEDE: Valdeoro\nPROYECTO: Atlas';
+$('src').value='Redacta una respuesta a Lucía Fernández Ortega (DNI 12345678Z, póliza HG-88213), clienta de Viajes Tramontana, que reclama el reembolso de 412,50 € por la cancelación de su vuelo del 14/03/2026 a Lisboa.\n\nLucía pide el abono en la cuenta ES91 2100 0418 4502 0005 1332 y que la llamen al 612 345 678 o le escriban a lucia.fernandez@correo.es.\n\nSu gestor es Andrés Molina, de la oficina de Valdeoro. Tono cordial y breve.';
+render();commit();
+$('resp').value='Estimada [PERSONA_1]:\n\nHemos revisado su reclamación sobre la póliza [REFERENCIA_1]. Le confirmamos el reembolso íntegro, que recibirá en la cuenta [CUENTA_1] en un plazo de 7 a 10 días hábiles.\n\nSi necesita cualquier aclaración, su gestor, [PERSONA_2], de nuestra oficina de [SEDE_1], le llamará al [TELEFONO_1]. También puede escribirnos respondiendo a este correo ([EMAIL_1]).\n\nUn saludo cordial,\nAtención al cliente';
+restore();
+}
+</script>
+</body>
+</html>
